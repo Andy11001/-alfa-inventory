@@ -10,6 +10,7 @@ Tu mieszka wyłącznie kod identyczny dla wszystkich czterech marek —
 parsowanie atrybutów i budowa wierszy zostają w plikach marek, bo tam
 realnie się różnią (mapy modeli, body style, paliwa).
 """
+import csv
 import json
 import os
 import time
@@ -131,8 +132,95 @@ def resolve_dealer(raw_city, raw_name, locations, allow_unknown=True):
     return "Warszawa", fallback["street"], fallback["lat"], fallback["lon"]
 
 
+# Poniżej tego udziału dotychczasowego feedu przebieg uznajemy za niepełny
+CARRY_OVER_BELOW = 0.95
+
+
+def carry_over_rows(new_rows, output_file, live_links):
+    """Niepełny przebieg nie wycina z feedu aut, które nadal stoją w sklepie.
+
+    Gdy API rat padnie w trakcie (bezpiecznik w sfs_calculator przerywa
+    liczenie), auta bez raty wypadają z feedu, choć sklep je sprzedaje —
+    04.12.2026 feed Peugeota spadł tak z 2826 do 1961 aut przy 2838 w sklepie.
+    Jeśli nowych wierszy jest mniej niż 95% dotychczasowego pliku, dokładamy
+    z niego wiersze aut, których strona jest nadal na liście sklepu
+    (z ratą z poprzedniego przebiegu). Auto zdjęte ze sklepu nie wraca.
+    """
+    if not os.path.exists(output_file):
+        return new_rows
+    try:
+        with open(output_file, encoding="utf-8-sig", newline="") as f:
+            old_rows = list(csv.DictReader(f))
+    except Exception as e:
+        print(f"  UWAGA: nie odczytano poprzedniego feedu {output_file}: {e}")
+        return new_rows
+    if not old_rows or len(new_rows) >= CARRY_OVER_BELOW * len(old_rows):
+        return new_rows
+    have = {r.get("vehicle_id") for r in new_rows}
+    live = set(live_links)
+    kept = [r for r in old_rows
+            if r.get("link") in live and r.get("vehicle_id") not in have]
+    if kept:
+        msg = (f"{os.path.basename(output_file)}: przebieg niepełny "
+               f"({len(new_rows)} aut wobec {len(old_rows)} poprzednio) — "
+               f"zachowano {len(kept)} aut z poprzedniego feedu, "
+               f"które nadal są w sklepie.")
+        print(f"  UWAGA: {msg}")
+        scraper_utils.logger.warning(msg)
+    return new_rows + kept
+
+
+# Kategoria-śmietnik sklepu: auto wystawione bez przypisanego modelu
+# (/produkt/brak/<vin>/). Bez korekty feed dostawał model "Brak" i tytuł
+# reklamy "Brak Active Furgon Xl".
+UNKNOWN_MODEL_SLUGS = ("brak",)
+VIN_PREFIX_LEN = 8  # WMI + opis pojazdu: ta sama rodzina, nadwozie i silnik
+
+
+def _vin(product):
+    title = (product.get("title") or {}).get("rendered") or ""
+    return title.upper() if len(title) == 17 else ""
+
+
+def resolve_unknown_models(products, get_slug, unknown=UNKNOWN_MODEL_SLUGS):
+    """Auta z kategorii "brak" dostają model po początku VIN-u.
+
+    Wzorcem są pozostałe auta z tego samego pobrania: model, który ma
+    większość aut o tym samym początku VIN-u (te same 8 znaków = ta sama
+    rodzina i nadwozie). Rozpoznany slug trafia do product["_model_slug"]
+    (czyta go get_model_slug). Auto, którego nie da się rozpoznać, wypada
+    z listy — reklama z modelem "Brak" jest gorsza niż brak reklamy.
+    Zwraca (produkty, liczba_rozpoznanych, liczba_pominiętych).
+    """
+    votes = {}
+    for p in products:
+        slug, vin = get_slug(p), _vin(p)
+        if slug and slug not in unknown and vin:
+            by_slug = votes.setdefault(vin[:VIN_PREFIX_LEN], {})
+            by_slug[slug] = by_slug.get(slug, 0) + 1
+
+    out, fixed, dropped = [], 0, 0
+    for p in products:
+        if get_slug(p) not in unknown:
+            out.append(p)
+            continue
+        by_slug = votes.get(_vin(p)[:VIN_PREFIX_LEN]) if _vin(p) else None
+        if not by_slug:
+            dropped += 1
+            continue
+        p["_model_slug"] = max(by_slug, key=by_slug.get)
+        out.append(p)
+        fixed += 1
+    if fixed or dropped:
+        print(f"  Kategoria 'brak': model z VIN-u dla {fixed} aut, "
+              f"pominięto {dropped} bez wzorca.")
+    return out, fixed, dropped
+
+
 def get_model_slug(product, skip_slugs=("bez-kategorii",)):
     """Slug kategorii (modelu) z class_list; None dla produktów-duchów."""
+    if product.get("_model_slug"):
+        return product["_model_slug"]
     classes = product.get("class_list", {})
     class_values = classes.values() if isinstance(classes, dict) else classes
     for cls in class_values:

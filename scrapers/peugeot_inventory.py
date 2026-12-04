@@ -287,6 +287,7 @@ def main():
     print("\n[1/3] Pobieranie listy pojazdów z API sklepu Peugeot...")
     all_products = wp_shop.fetch_wp_products(API_URL)
     all_products = [p for p in all_products if get_model_slug(p) and p.get("link")]
+    all_products, _, _ = wp_shop.resolve_unknown_models(all_products, get_model_slug)
     limit = int(os.environ.get("SFS_LIMIT", "0"))
     if limit:
         all_products = all_products[:limit]
@@ -307,6 +308,10 @@ def main():
     lcv_rows = [r for r in processed_rows if r["model"] in LCV_MODELS]
     print(f"  Osobowe: {len(osobowe_rows)} pojazdów")
     print(f"  Dostawcze: {len(lcv_rows)} pojazdów")
+
+    if not limit:
+        osobowe_rows = wp_shop.carry_over_rows(osobowe_rows, OUTPUT_FILE_OSO, links)
+        lcv_rows = wp_shop.carry_over_rows(lcv_rows, OUTPUT_FILE_LCV, links)
 
     # próg 5: przy awarii WP API pusty CSV nie może pójść do commita i Gista
     min_rows = 1 if limit else 5

@@ -226,6 +226,7 @@ def main():
     print("\n[1/3] Pobieranie listy produktów z API...")
     all_products = wp_shop.fetch_wp_products(API_URL)
     all_products = [p for p in all_products if get_model_slug(p) and p.get("link")]
+    all_products, _, _ = wp_shop.resolve_unknown_models(all_products, get_model_slug)
     limit = int(os.environ.get("SFS_LIMIT", "0"))
     if limit:
         all_products = all_products[:limit]
