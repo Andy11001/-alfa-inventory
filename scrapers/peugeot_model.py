@@ -42,12 +42,21 @@ MODEL_LINKS = {
     "E-308": "https://oferty.peugeot.pl/peugeot-e-308/",
     "308 SW": "https://oferty.peugeot.pl/peugeot-308-sw/",
     "E-308 SW": "https://oferty.peugeot.pl/peugeot-e-308-sw/",
-    "408": "https://oferty.peugeot.pl/peugeot-408/",
-    "E-408": "https://oferty.peugeot.pl/peugeot-e-408/",
+    # /peugeot-408/ i /peugeot-e-408/ zniknęły (404) — strona ofert ma nowy-408
+    "408": "https://oferty.peugeot.pl/nowy-408/",
+    "E-408": "https://oferty.peugeot.pl/nowy-e-408/",
+    "Nowy 408": "https://oferty.peugeot.pl/nowy-408/",
+    "Nowy E-408": "https://oferty.peugeot.pl/nowy-e-408/",
     "Rifter": "https://oferty.peugeot.pl/e-rifter-2/",
     "E-Rifter": "https://oferty.peugeot.pl/e-rifter-2/",
     "Traveller": "https://oferty.peugeot.pl/e-traveller-2/",
     "E-Traveller": "https://oferty.peugeot.pl/e-traveller-2/"
+}
+
+# Dostawcze bez strony ofert: slug na peugeot.pl różny od nazwy modelu
+# (/modele/boxer.html zwraca 404). Klucz małymi literami — API podaje "BOXER".
+SITE_SLUGS = {
+    "boxer": "nowy-boxer",
 }
 
 ENERGY_MAP = {
@@ -74,6 +83,7 @@ def get_model_url(label, fuel_type):
         return MODEL_LINKS[original_label]
         
     slug = original_label.lower().replace(" ", "-")
+    slug = SITE_SLUGS.get(original_label.lower(), slug)
     return f"https://www.peugeot.pl/modele/{slug}.html"
 
 

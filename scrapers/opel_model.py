@@ -27,11 +27,32 @@ OUTPUT_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data")
 OUTPUT_FILE_OSO = os.path.join(OUTPUT_DIR, "opel_osobowe_model.csv")
 OUTPUT_FILE_DOS = os.path.join(OUTPUT_DIR, "opel_dostawcze_model.csv")
 
-# Only exceptions where URL slug differs from label.lower().replace(' ', '-')
-URL_SLUG_OVERRIDES = {
-    "Combo": "combo-life",
-    "Zafira": "zafira-electric",
+# Strony modeli na opel.pl (sprawdzone 04.12.2026). Dawny wzorzec
+# /samochody/<model>.html zwracał 404 dla Astry, Grandlanda, Combo, Zafiry
+# i Vivaro Kombi. Adresy zbiorcze modelu przekierowują na aktualną wersję,
+# więc przetrwają zmianę podstron. Klucz bez rozróżniania wielkości liter
+# (API podaje "COMBO CARGO", "MOVANO").
+MODEL_PATHS = {
+    "astra": "/samochody/astra-modele.html",
+    "corsa": "/samochody/corsa-wersje.html",
+    "mokka": "/samochody/mokka-modele.html",
+    "frontera": "/samochody/frontera.html",
+    "grandland": "/samochody/grandland-modele.html",
+    "combo": "/samochody/combo-modele.html",
+    "zafira": "/samochody/zafira.html",
+    "combo cargo": "/dostawcze/combo-modele.html",
+    "movano": "/dostawcze/movano-modele.html",
+    "vivaro": "/dostawcze/vivaro-c.html",
+    # Vivaro Kombi nie ma własnej strony — najbliższa jest strona Vivaro
+    "vivaro kombi": "/dostawcze/vivaro-c.html",
 }
+
+# Modele, których cena idzie wyłącznie z API konfiguratora. Ich strony przez
+# miesiące zwracały 404, więc feed i tak miał ceny z API; po naprawie adresów
+# scrape_promo_prices łapie na nich ceny "od" z paska innych modeli
+# (Grandland za 204 000 zł dostawał 77 900 zł, Zafira jedną cenę na 30 wersji).
+API_PRICE_ONLY = {"astra", "grandland", "combo", "zafira", "combo cargo",
+                  "vivaro kombi"}
 
 # Models present in API but NOT on opel.pl as standalone products — skip them
 SKIP_MODELS = {"Vivaro Kombi Electric"}
@@ -39,9 +60,11 @@ SKIP_MODELS = {"Vivaro Kombi Electric"}
 
 
 def get_model_url(label):
-    """Auto-generate opel.pl URL from model label, with override for exceptions."""
-    slug = URL_SLUG_OVERRIDES.get(label, label.lower().replace(' ', '-'))
-    return f"{BASE_URL}/samochody/{slug}.html"
+    """Adres strony modelu; nieznany model dostaje dawny wzorzec ze sluga."""
+    key = (label or "").strip().lower()
+    if key in MODEL_PATHS:
+        return f"{BASE_URL}{MODEL_PATHS[key]}"
+    return f"{BASE_URL}/samochody/{key.replace(' ', '-')}.html"
 
 # Energy ID -> readable fuel type
 ENERGY_MAP = {
@@ -423,8 +446,11 @@ def main():
             # 3b. Get promotional prices from opel.pl
             page_url = get_model_url(model_label)
             promo_prices = {}
-            print(f"    Scrapuję ceny z: {page_url}")
-            promo_prices = scrape_promo_prices(driver, page_url)
+            if model_label.strip().lower() in API_PRICE_ONLY:
+                print(f"    Ceny z API (strona modelu tylko jako link): {page_url}")
+            else:
+                print(f"    Scrapuję ceny z: {page_url}")
+                promo_prices = scrape_promo_prices(driver, page_url)
             print(f"    Znaleziono {len(promo_prices)} cen promocyjnych")
             for (t, f), p in sorted(promo_prices.items()):
                 print(f"      {t:20s} | {f:15s} | {p:>10,} zł")

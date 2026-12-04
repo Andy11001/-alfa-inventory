@@ -40,7 +40,10 @@ DS_MODEL_RX = re.compile(r"^(DS\b|N°)", re.IGNORECASE)
 
 # Adresy stron modeli — sprawdzone ręcznie, bo sitemapa citroen.pl zwraca 403,
 # a slugi bywają nieprzewidywalne ("Nowy C3" -> /modele/c3.html, dostawcze
-# siedzą w /modele/utility/ i mają przedrostek e- niezależnie od napędu)
+# siedzą w /modele/utility/ i mają przedrostek e- niezależnie od napędu).
+# Klucz szukany przez model_link(): bez "Nowy" i bez rozróżniania wielkości
+# liter, bo API zmienia etykiety ("Nowy C3" -> "C3", "Berlingo Van" ->
+# "Berlingo VAN") i model lądował wtedy na linku zbiorczym.
 MODEL_LINKS = {
     "Nowy C3": f"{BRAND_SITE}/modele/c3.html",
     "Nowy C3 Aircross": f"{BRAND_SITE}/modele/nowy-c3-aircross.html",
@@ -54,7 +57,20 @@ MODEL_LINKS = {
     "Jumper": f"{BRAND_SITE}/modele/utility/nowy-e-jumper.html",
     "C3 VAN": f"{BRAND_SITE}/modele/utility/eC3-van.html",
 }
-FALLBACK_LINK = f"{BRAND_SITE}/samochody-osobowe.html"
+# /samochody-osobowe.html zniknęło ze strony (404) — gama jest pod /modele.html
+FALLBACK_LINK = f"{BRAND_SITE}/modele.html"
+
+
+def _link_key(label):
+    return re.sub(r"^(nowy|nowa|nowe)\s+", "", (label or "").strip().lower())
+
+
+_LINKS_BY_KEY = {_link_key(k): v for k, v in MODEL_LINKS.items()}
+
+
+def model_link(label):
+    """Adres strony modelu albo None, gdy model nie ma własnej strony."""
+    return _LINKS_BY_KEY.get(_link_key(label))
 
 
 def render_url(lcdv, color_id, interior_id, rim_id):
@@ -106,17 +122,18 @@ def scrape_segment(session, api_base, label, lease_cache, skip_labels=()):
             continue
 
         trims = configv3.extract_trims(versions, render_url)
-        page_url = MODEL_LINKS.get(model_label, FALLBACK_LINK)
+        own_page = model_link(model_label)
+        page_url = own_page or FALLBACK_LINK
         # strona zbiorcza pokazuje najniższą ratę całej gamy, nie tego modelu,
         # więc model bez własnej strony idzie bez raty (CASH)
         lease = (fetch_lease(session, page_url, lease_cache)
-                 if model_label in MODEL_LINKS else None)
+                 if own_page else None)
         model_rows = configv3.build_rows(
             "Citroën", "CIT", model_label, trims, page_url, lease, DISCLAIMER)
         rows.extend(model_rows)
 
         seen_labels.append(model_label)
-        note = "" if model_label in MODEL_LINKS else "  (link zbiorczy)"
+        note = "" if own_page else "  (link zbiorczy)"
         print(f"    {model_label}: {len(trims)} trimów, "
               f"{len(model_rows)} wierszy{note}")
     return rows, seen_labels

@@ -207,6 +207,17 @@ def _tokens(text, drop=()):
     return {_stem(w) for w in t.split() if w and w not in skip}
 
 
+NEW_GENERATION_RX = re.compile(r"\b(now[yae]|new)\b")
+
+
+def _is_new_generation(text):
+    """Czy nazwa / adres mówi o nowej generacji ("Nowy Avenger",
+    /modele/nowy-jeep-avenger/...). "Nowy" jest w STOPWORDS, więc tokeny
+    tego nie niosą — a stara i nowa generacja mają osobne strony."""
+    t = _strip_diacritics((text or "").lower())
+    return bool(NEW_GENERATION_RX.search(re.sub(r"[^a-z0-9]+", " ", t)))
+
+
 # --- Strony modeli: link + zdjęcie + ewentualna rata ------------------------
 
 def _absolute(host, url):
@@ -283,7 +294,8 @@ def match_candidate(model_name, candidates, brand_words=()):
     want = _tokens(model_name, drop=brand_words)
     if not want:
         return None
-    best, best_key = None, (0, 0.0, 0.0)
+    want_new = _is_new_generation(model_name)
+    best, best_key = None, (0, 0.0, 0, 0.0)
     for cand in candidates:
         have = _tokens(cand["text"], drop=brand_words)
         if not have:
@@ -308,12 +320,17 @@ def match_candidate(model_name, candidates, brand_words=()):
             pt_score = 1
         else:
             pt_score = 0
-        key = (pt_score, precision, recall)
+        # Generacja rozstrzyga przed pokryciem nazwy: "Nowy Avenger e-Hybrid"
+        # trafiał na /modele/avenger/e-hybrid (stary model), a "Avenger 4xe
+        # 2025/2026" na stronę nowego, bo adresy różnią się tylko słowem "nowy"
+        same_gen = int(want_new == _is_new_generation(
+            f"{cand['text']} {cand['url']}"))
+        key = (pt_score, precision, same_gen, recall)
         if key > best_key:
             best, best_key = cand, key
     # sama trafność nie wystarczy: kandydat "600" pasuje idealnie do wszystkiego,
     # co zaczyna się od 600, więc wymagamy też realnego pokrycia nazwy modelu
-    return best if best_key[1] >= 0.6 and best_key[2] > 0 else None
+    return best if best_key[1] >= 0.6 and best_key[3] > 0 else None
 
 
 DAM_IMG_RX = re.compile(r"/content/dam/[A-Za-z0-9/_.-]+\.(?:jpg|jpeg|png|webp)",
